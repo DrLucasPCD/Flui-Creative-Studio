@@ -41,6 +41,16 @@ const elements = {
   captionLength: document.querySelector("#captionLength"),
   generateButton: document.querySelector("#generateButton"),
   autoCaptionButton: document.querySelector("#autoCaptionButton"),
+  speechModel: document.querySelector("#speechModel"),
+  voiceReview: document.querySelector("#voiceReview"),
+  acceptVoice: document.querySelector("#acceptVoice"),
+  learnVoice: document.querySelector("#learnVoice"),
+  voiceRules: document.querySelector("#voiceRules"),
+  ruleStatus: document.querySelector("#ruleStatus"),
+  exampleCount: document.querySelector("#exampleCount"),
+  voiceExamples: document.querySelector("#voiceExamples"),
+  syncVoice: document.querySelector("#syncVoice"),
+  modelNote: document.querySelector("#modelNote"),
   autoCaptionLabel: document.querySelector("#autoCaptionLabel"),
   captionOverlay: document.querySelector("#captionOverlay"),
   captionCompositionOverlay: document.querySelector("#captionCompositionOverlay"),
@@ -344,7 +354,11 @@ const COMMERCIAL_EXPORTS = Object.freeze({
 
 let autoCaptionTranscriberPromise = null;
 const TRANSFORMERS_MODULE_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/transformers.min.js";
-const AUTO_CAPTION_MODEL = "onnx-community/whisper-base";
+let loadedSpeechModel = "";
+const SPEECH_MODELS = {
+  base: "onnx-community/whisper-base_timestamped",
+  small: "onnx-community/whisper-small_timestamped",
+};
 const EDITORIAL_DESIGN_VERSION = 2;
 const DEFAULT_CAPTION_POSITIONS = {
   vertical: { x: 50, y: 66, preset: "editorial" },
@@ -1320,8 +1334,7 @@ function editorialImpactMotion(cue, time, distance = 10) {
 function currentCaptionWordIndex(cue, time) {
   const words = transformCaptionCase(cue.text).trim().split(/\s+/).filter(Boolean);
   if (!words.length) return 0;
-  const progress = clamp((time - cue.start) / Math.max(0.1, cue.end - cue.start));
-  return Math.min(words.length - 1, Math.floor(progress * words.length));
+  return SpeechCaptions.wordIndex(cue, time, words.length);
 }
 
 function captionFormatForDimensions(width, height) {
@@ -1497,14 +1510,17 @@ function setStatus(message, ready = false) {
 }
 
 function updateAutoCaptionAvailability() {
-  elements.autoCaptionButton.disabled = state.autoCaptionBusy || !state.videoFile;
+  const busy = state.autoCaptionBusy || state.narrationCaptionBusy;
+  elements.speechModel.disabled = busy;
+  elements.autoCaptionButton.disabled = busy || !state.videoFile;
+  elements.generateButton.disabled = busy || !elements.video.src || !wordCount(elements.scriptInput.value);
+  elements.syncVoice.disabled = elements.generateButton.disabled;
   elements.autoCaptionButton.setAttribute("aria-busy", String(state.autoCaptionBusy));
 }
 
 function updateScriptState() {
   const count = wordCount(elements.scriptInput.value);
   elements.scriptCount.textContent = `${count} ${count === 1 ? "palavra" : "palavras"}`;
-  elements.generateButton.disabled = !elements.video.src || count === 0;
   updateAutoCaptionAvailability();
   saveLocalProject();
 }
@@ -1738,16 +1754,23 @@ async function decodeVideoAudio(file) {
 }
 
 async function getAutoCaptionTranscriber() {
+  const model = SPEECH_MODELS[elements.speechModel.value] || SPEECH_MODELS.base;
+  if (autoCaptionTranscriberPromise && loadedSpeechModel !== model) {
+    const old = await autoCaptionTranscriberPromise;
+    autoCaptionTranscriberPromise = null;
+    await old.dispose();
+  }
+  loadedSpeechModel = model;
   if (!autoCaptionTranscriberPromise) {
     autoCaptionTranscriberPromise = import(TRANSFORMERS_MODULE_URL)
       .then(({ env, pipeline }) => {
         env.allowLocalModels = false;
-        return pipeline("automatic-speech-recognition", AUTO_CAPTION_MODEL, {
+        return pipeline("automatic-speech-recognition", model, {
           device: "wasm",
           dtype: "q8",
           progress_callback: (progress) => {
             if (progress.status !== "progress" || !Number.isFinite(progress.progress)) return;
-            const normalized = progress.progress <= 1 ? progress.progress * 100 : progress.progress;
+            const normalized = clamp(progress.progress, 0, 100);
             const label = `Baixando modelo ${Math.round(normalized)}%`;
             if (state.narrationCaptionBusy) setStatus(`Narração · ${label}`);
             else setAutoCaptionProgress(label);
@@ -1762,149 +1785,247 @@ async function getAutoCaptionTranscriber() {
   return autoCaptionTranscriberPromise;
 }
 
-function distributedTranscriptionCues(text, clip) {
-  const parts = segmentScript(text, elements.captionLength.value);
-  if (!parts.length) return [];
-  const duration = Math.max(0.1, Number(clip.duration) || 0.1);
-  const weights = parts.map((part) => Math.max(1, wordCount(part)));
-  const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
-  let cursor = Number(clip.start) || 0;
-  return parts.map((part, index) => {
-    const start = cursor;
-    const end = index === parts.length - 1
-      ? (Number(clip.start) || 0) + duration
-      : start + duration * weights[index] / totalWeight;
-    cursor = end;
-    return { start, end, text: part };
+const voiceSuggestions = new WeakMap();
+let voiceExamples = [];
+let correctionRules = [];
+
+function refreshVoiceReview(cue) {
+  elements.voiceReview.hidden = !cue;
+  const suggestion = cue && voiceSuggestions.get(cue);
+  elements.acceptVoice.hidden = !suggestion;
+  elements.acceptVoice.textContent = suggestion ? "Usar sugestão · " + suggestion : "";
+}
+
+function renderVoiceExamples() {
+  elements.exampleCount.textContent = voiceExamples.length ? "· " + voiceExamples.length : "";
+  elements.voiceExamples.replaceChildren();
+  voiceExamples.forEach((example, index) => {
+    const row = document.createElement("div");
+    row.textContent = example.text;
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "text-button danger-text";
+    remove.textContent = "Remover";
+    remove.addEventListener("click", () => {
+      if (!storeExamples(voiceExamples.filter((_, i) => i !== index))) return;
+      state.cues.forEach((cue) => {
+        if (voiceSuggestions.get(cue) === example.text) voiceSuggestions.delete(cue);
+      });
+      renderCues();
+    });
+    row.append(remove);
+    elements.voiceExamples.append(row);
   });
 }
 
-function timestampedTranscriptionCues(result, clip) {
-  const chunks = Array.isArray(result?.chunks) ? result.chunks : [];
-  if (!chunks.length) return distributedTranscriptionCues(result?.text || "", clip);
-  const rate = clipPlaybackRate(clip);
-  const sourceStart = Math.max(0, Number(clip.sourceOffset) || 0);
-  const sourceEnd = sourceStart + Math.max(0.1, Number(clip.duration) || 0.1) * rate;
-  const projectStart = Number(clip.start) || 0;
-  const limits = {
-    short: { chars: 30, seconds: 3.2 },
-    balanced: { chars: 46, seconds: 4.4 },
-    long: { chars: 64, seconds: 5.8 },
+function storeExamples(next) {
+  try {
+    localStorage.setItem("flui-voice-examples-v1", JSON.stringify(next));
+  } catch {
+    showToast("Sem espaço local para atualizar os exemplos.");
+    return false;
+  }
+  voiceExamples = next;
+  renderVoiceExamples();
+  return true;
+}
+
+function loadVoiceSettings() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("flui-voice-examples-v1") || "[]");
+    if (Array.isArray(saved))
+      voiceExamples = saved.filter(
+        (e) =>
+          typeof e?.text === "string" &&
+          Array.isArray(e.frames) &&
+          e.frames.every((f) => Array.isArray(f) && f.length === 12),
+      );
+    elements.voiceRules.value = localStorage.getItem("flui-voice-rules") || "";
+    correctionRules = SpeechCaptions.rules(elements.voiceRules.value) || [];
+  } catch {
+    // Private browsing may disable storage.
+  }
+  renderVoiceExamples();
+  updateModelNote();
+}
+
+function updateModelNote() {
+  elements.modelNote.textContent =
+    elements.speechModel.value === "small"
+      ? "Download inicial de cerca de 270 MB. Requer mais memória e tempo."
+      : "Download inicial de cerca de 80 MB.";
+}
+
+function cueAudio(audio, clip, cue) {
+  const start = clipMediaTimeAtTimeline(clip, cue.start);
+  return audio.subarray(
+    Math.round(start * 16000),
+    Math.round((start + (cue.end - cue.start) * clipPlaybackRate(clip)) * 16000),
+  );
+}
+
+async function learnVoiceExample() {
+  const cue = state.cues[state.activeCue];
+  if (!cue?.text.trim()) return showToast("Preencha a legenda antes de salvar.");
+  const clip = cue.narrationClipId
+    ? state.audioClips.find((c) => c.id === cue.narrationClipId)
+    : state.sequenceClips.find((c) =>
+        visibleSequenceSegments(c).some((s) => cue.start >= s.start && cue.end <= s.end + 0.0001),
+      );
+  if (!clip?.file || cue.start < clip.start || cue.end > clip.end + 0.0001)
+    return showToast("Selecione uma frase dentro de um único clipe.");
+  const sample = { ...cue, text: cue.text.trim() };
+  if (voiceExamples.length >= 40) return showToast("Remova um exemplo em Minha voz para liberar espaço.");
+  elements.learnVoice.disabled = true;
+  try {
+    const audio = await decodeVideoAudio(clip.file);
+    const frames = VoiceMemory.features(cueAudio(audio, clip, sample));
+    if (!frames) return showToast("Escolha uma fala audível de 0,3 a 8 segundos.");
+    if (voiceExamples.some((e) => VoiceMemory.distance(frames, e.frames) < 0.015))
+      return showToast("Esse som já foi salvo. Remova o exemplo anterior para trocá-lo.");
+    if (storeExamples([...voiceExamples, { text: sample.text, frames }]))
+      showToast("Exemplo salvo neste navegador.");
+  } catch {
+    showToast("Não foi possível ler o som deste trecho.");
+  } finally {
+    elements.learnVoice.disabled = false;
+  }
+}
+
+async function recognizeSpeech(audio, spans) {
+  if (!spans.length) return [];
+  const transcriber = await getAutoCaptionTranscriber();
+  if (state.narrationCaptionBusy) setStatus("Transcrevendo narração...");
+  else setAutoCaptionProgress("Reconhecendo fala...");
+  const options = {
+    language: "portuguese",
+    task: "transcribe",
+    chunk_length_s: 30,
+    stride_length_s: 5,
+    temperature: 0,
+    do_sample: false,
+    no_repeat_ngram_size: 3,
   };
-  const limit = limits[elements.captionLength.value] || limits.balanced;
-  const fragments = chunks.flatMap((chunk) => {
-    const text = String(chunk.text || "").trim();
-    const timestamp = Array.isArray(chunk.timestamp) ? chunk.timestamp : [];
-    const rawStart = Number(timestamp[0]);
-    const rawEnd = Number(timestamp[1]);
-    if (!text || !Number.isFinite(rawStart)) return [];
-    const end = Number.isFinite(rawEnd) ? rawEnd : rawStart + Math.max(0.16, text.length * 0.055);
-    if (end <= sourceStart || rawStart >= sourceEnd) return [];
-    const parts = segmentScript(text, elements.captionLength.value);
-    const weights = parts.map((part) => Math.max(1, wordCount(part)));
-    const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
-    let cursor = rawStart;
-    return parts.flatMap((part, index) => {
-      const partEnd = index === parts.length - 1
-        ? end
-        : cursor + (end - rawStart) * weights[index] / totalWeight;
-      const partStart = cursor;
-      cursor = partEnd;
-      if (partEnd <= sourceStart || partStart >= sourceEnd) return [];
-      return [{
-        text: part,
-        start: projectStart + (Math.max(sourceStart, partStart) - sourceStart) / rate,
-        end: projectStart + (Math.min(sourceEnd, partEnd) - sourceStart) / rate,
-      }];
-    });
-  });
-  const deduplicatedFragments = [];
-  fragments.forEach((fragment) => {
-    const previous = deduplicatedFragments.at(-1);
-    const normalized = fragment.text.toLocaleLowerCase("pt-BR").replace(/[^\p{L}\p{N}]+/gu, "");
-    const previousNormalized = previous?.text.toLocaleLowerCase("pt-BR").replace(/[^\p{L}\p{N}]+/gu, "");
-    if (previous && normalized && normalized === previousNormalized && fragment.start <= previous.end + 0.35) {
-      previous.end = Math.max(previous.end, fragment.end);
-      return;
+  let result;
+  try {
+    result = await transcriber(audio, { ...options, return_timestamps: "word" });
+  } catch (error) {
+    console.warn("Usando tempos por frase", error);
+    result = await transcriber(audio, { ...options, return_timestamps: true });
+  }
+  return SpeechCaptions.timedWords(result, spans);
+}
+
+function speechTimeline(items, clip) {
+  const segments =
+    clip.type === "sequence"
+      ? visibleSequenceSegments(clip)
+      : (visibleTrackClipSegments(clip) ?? [{ start: clip.start, end: clip.end }]);
+  // A ripple cut consumes source audio without consuming time on the narration track.
+  for (const cut of rippleCutsForClip(clip)) {
+    for (const segment of [...segments]) {
+      if (cut.start >= segment.end) continue;
+      const delta = cut.end - cut.start;
+      if (cut.start > segment.start) {
+        segments.splice(segments.indexOf(segment), 0, { ...segment, end: cut.start });
+      }
+      segment.start = Math.max(cut.start, segment.start - delta);
+      segment.end -= delta;
+      segment.removed = (segment.removed || 0) + delta;
     }
-    deduplicatedFragments.push(fragment);
-  });
-  const cues = [];
-  let current = null;
-  deduplicatedFragments.forEach((fragment) => {
-    const candidate = current ? `${current.text} ${fragment.text}` : fragment.text;
-    const gap = current ? fragment.start - current.end : 0;
-    const split = current && (candidate.length > limit.chars || fragment.end - current.start > limit.seconds || gap > 0.8);
-    if (split) {
-      cues.push(current);
-      current = null;
-    }
-    if (!current) current = { ...fragment };
-    else {
-      current.text = candidate;
-      current.end = Math.max(current.end, fragment.end);
-    }
-  });
-  if (current) cues.push(current);
+  }
+  return SpeechCaptions.project(
+    items,
+    {
+      start: clip.start,
+      offset: clip.sourceOffset || 0,
+      rate: clipPlaybackRate(clip),
+    },
+    segments,
+  );
+}
+
+function automaticCues(words, clip, audio) {
+  const mapped = speechTimeline(words, clip);
+  const corrected = SpeechCaptions.correct(mapped, correctionRules);
+  const cues = SpeechCaptions.groupWords(corrected, elements.captionLength.value);
+  for (const cue of cues) {
+    cue.id = crypto.randomUUID();
+    if (!voiceExamples.length || !audio) continue;
+    const suggestion = VoiceMemory.suggest(VoiceMemory.features(cueAudio(audio, clip, cue)), voiceExamples);
+    if (suggestion && suggestion !== cue.text) voiceSuggestions.set(cue, suggestion);
+  }
   return cues;
 }
 
-async function generateAutomaticCaptions() {
-  if (!state.videoFile || state.autoCaptionBusy) return;
-  if (state.cues.length && !window.confirm("Substituir as legendas atuais pelas legendas automáticas?")) return;
+async function generateAutomaticCaptions(useScript = false) {
+  if (!state.videoFile || state.autoCaptionBusy || state.narrationCaptionBusy) return;
+  const script = useScript ? elements.scriptInput.value.replaceAll("**", "").trim() : "";
+  if (useScript && !script) return;
+  if (state.cues.length && !window.confirm("Substituir as legendas atuais e suas composições?")) return;
   state.autoCaptionBusy = true;
   updateAutoCaptionAvailability();
-  setAutoCaptionProgress("Preparando áudio...");
+  updateAudioTrackActionButtons();
   const originalCues = state.cues;
   const originalCompositions = state.captionCompositions;
+  const source = state.videoFile;
   try {
-    const transcriber = await getAutoCaptionTranscriber();
     const cache = new Map();
     const generated = [];
     const clips = state.sequenceClips.filter((clip) => clip.file);
-    for (let index = 0; index < clips.length; index += 1) {
-      const clip = clips[index];
-      setAutoCaptionProgress(`Transcrevendo ${index + 1} de ${clips.length}...`);
-      let result = cache.get(clip.file);
-      if (!result) {
-        const audio = await decodeVideoAudio(clip.file);
-        result = await transcriber(audio, {
-          language: "portuguese",
-          task: "transcribe",
-          chunk_length_s: 30,
-          stride_length_s: 5,
-          return_timestamps: true,
-          temperature: 0,
-          do_sample: false,
-          no_repeat_ngram_size: 3,
-        });
-        cache.set(clip.file, result);
+    for (const [index, clip] of clips.entries()) {
+      const label =
+        (useScript ? "Analisando pausas " : "Transcrevendo ") + (index + 1) + " de " + clips.length + "...";
+      setAutoCaptionProgress(label);
+      let items = cache.get(clip.file);
+      let audio;
+      if (!items || (voiceExamples.length && !useScript)) audio = await decodeVideoAudio(clip.file);
+      if (!items) {
+        const spans = SpeechCaptions.intervals(audio);
+        items = useScript ? spans : await recognizeSpeech(audio, spans);
+        cache.set(clip.file, items);
       }
-      generated.push(...timestampedTranscriptionCues(result, clip));
+      generated.push(...(useScript ? speechTimeline(items, clip) : automaticCues(items, clip, audio)));
     }
+    if (source !== state.videoFile || originalCues !== state.cues) return;
     if (!generated.length) throw new Error("empty-transcription");
-    state.cues = generated
-      .sort((first, second) => first.start - second.start)
-      .map((cue) => ({ ...cue, id: crypto.randomUUID(), end: Math.max(cue.start + 0.1, cue.end) }));
+    state.cues = useScript
+      ? SpeechCaptions.groupWords(SpeechCaptions.distribute(script, generated), elements.captionLength.value).map(
+          (cue) => ({ ...cue, id: crypto.randomUUID() }),
+        )
+      : generated.sort((a, b) => a.start - b.start);
     state.captionCompositions = [];
     state.activeCue = 0;
     renderCues();
     updateCaption();
     saveLocalProject();
-    setStatus(`${state.cues.length} legendas automáticas`, true);
-    showToast("Legendas automáticas prontas para revisão.");
+    const count = state.cues.filter((cue) => voiceSuggestions.has(cue)).length;
+    setStatus(state.cues.length + " legendas", true);
+    showToast(
+      count
+        ? "Sugestões de voz em amarelo na timeline. Abra em Revisão."
+        : useScript
+          ? "Tempos estimados pelas pausas. Revise o roteiro."
+          : "Legendas prontas para revisão.",
+    );
   } catch (error) {
+    if (source !== state.videoFile) return;
     state.cues = originalCues;
     state.captionCompositions = originalCompositions;
     console.error("Falha na legenda automática", error);
-    showToast(error?.message === "empty-transcription"
-      ? "Não foi possível identificar fala neste vídeo."
-      : "Não foi possível gerar. Verifique a internet e tente novamente.");
+    showToast(
+      error?.message === "empty-transcription"
+        ? "Não foi possível identificar fala neste vídeo."
+        : useScript
+          ? "Não foi possível analisar o áudio."
+          : "Falha ao transcrever. Confira a conexão ou tente o modelo Base.",
+    );
     setStatus("Legenda automática indisponível");
   } finally {
     state.autoCaptionBusy = false;
-    elements.autoCaptionLabel.textContent = "Gerar legenda automática";
+    elements.autoCaptionLabel.textContent = "Legendar sem roteiro";
     updateAutoCaptionAvailability();
+    updateAudioTrackActionButtons();
   }
 }
 
@@ -1932,35 +2053,16 @@ async function generateNarrationCaptions(trackId) {
 
   const originalCues = state.cues;
   state.narrationCaptionBusy = true;
+  updateAutoCaptionAvailability();
   updateAudioTrackActionButtons();
   setStatus("Preparando narração para transcrição...");
   try {
-    const transcriber = await getAutoCaptionTranscriber();
-    setStatus("Transcrevendo narração...");
     const audio = await decodeVideoAudio(clip.file);
-    const result = await transcriber(audio, {
-      language: "portuguese",
-      task: "transcribe",
-      chunk_length_s: 30,
-      stride_length_s: 5,
-      return_timestamps: true,
-      temperature: 0,
-      do_sample: false,
-      no_repeat_ngram_size: 3,
-    });
-    const timingClip = {
-      ...clip,
-      duration: Math.max(0.1, clipEnd - clip.start),
-    };
-    const generated = timestampedTranscriptionCues(result, timingClip)
-      .map((cue) => ({
-        ...cue,
-        id: crypto.randomUUID(),
-        start: Math.max(clip.start, cue.start),
-        end: Math.min(clipEnd, Math.max(cue.start + 0.1, cue.end)),
-        narrationClipId: clip.id,
-      }))
-      .filter((cue) => cue.end > cue.start);
+    setStatus("Transcrevendo narração...");
+    const words = await recognizeSpeech(audio, SpeechCaptions.intervals(audio));
+    if (!state.audioClips.includes(clip) || state.cues !== originalCues) return;
+    const generated = automaticCues(words, clip, audio);
+    generated.forEach(cue => { cue.narrationClipId = clip.id; });
     if (!generated.length) throw new Error("empty-transcription");
     state.cues = [
       ...state.cues.filter((cue) => cue.end <= clip.start || cue.start >= clipEnd),
@@ -1974,6 +2076,7 @@ async function generateNarrationCaptions(trackId) {
     setStatus(`${generated.length} legendas sincronizadas com a narração`, true);
     showToast("Legendas da narração prontas para revisão.");
   } catch (error) {
+    if (!state.audioClips.includes(clip)) return;
     state.cues = originalCues;
     console.error("Falha ao legendar narração", error);
     showToast(error?.message === "empty-transcription"
@@ -1982,6 +2085,7 @@ async function generateNarrationCaptions(trackId) {
     setStatus("Transcrição da narração indisponível");
   } finally {
     state.narrationCaptionBusy = false;
+    updateAutoCaptionAvailability();
     updateAudioTrackActionButtons();
   }
 }
@@ -2111,6 +2215,7 @@ function renderCues() {
     const item = document.createElement("button");
     item.type = "button";
     item.className = `cue cue-track-block${index === state.activeCue ? " active" : ""}${compositionForCue(cue) ? " has-composition" : ""}`;
+    item.classList.toggle("voice-match", voiceSuggestions.has(cue));
     item.dataset.cueId = cue.id;
     item.style.left = `${clamp(cue.start / duration) * 100}%`;
     item.style.width = `${Math.max(1.5, clamp((cue.end - cue.start) / duration) * 100)}%`;
@@ -2127,6 +2232,7 @@ function renderCues() {
 
 function updateCueInspector() {
   const cue = state.cues[state.activeCue];
+  refreshVoiceReview(cue);
   elements.cueInspector.hidden = !cue;
   elements.cueInspectorEmpty.hidden = Boolean(cue);
   if (!cue) {
@@ -3122,7 +3228,9 @@ function captionMotion(cue, time, motionDistance = 24) {
       if (state.captionMode !== "phrase") break;
       const words = transformCaptionCase(cue.text).trim().split(/\s+/).filter(Boolean);
       const revealDuration = Math.min(2.5, duration * 0.75);
-      const revealed = Math.max(1, Math.ceil(words.length * clamp(elapsed / revealDuration)));
+      const revealed = cue.wordStarts?.length === words.length
+        ? currentCaptionWordIndex(cue, time) + 1
+        : Math.max(1, Math.ceil(words.length * clamp(elapsed / revealDuration)));
       text = words.slice(0, revealed).join(" ");
       break;
     }
@@ -4373,7 +4481,7 @@ function updateAudioTrackActionButtons() {
     button.setAttribute("aria-label", button.title);
   });
   document.querySelectorAll('[data-audio-action="captions"]').forEach((button) => {
-    button.disabled = state.narrationCaptionBusy || Boolean(state.narrationRecorder);
+    button.disabled = state.narrationCaptionBusy || state.autoCaptionBusy || Boolean(state.narrationRecorder);
   });
 }
 
@@ -8817,6 +8925,7 @@ function saveLocalProject() {
     script: elements.scriptInput.value,
     cues: state.cues,
     captionLength: elements.captionLength.value,
+    speechModel: elements.speechModel.value,
     fontSize: elements.fontSize.value,
     fontFamily: elements.fontFamily.value,
     animation: elements.captionAnimation.value,
@@ -8869,6 +8978,7 @@ function restoreLocalProject() {
     const migrateToEditorial = Number(data.captionDesignVersion) < EDITORIAL_DESIGN_VERSION;
     elements.scriptInput.value = data.script || "";
     elements.captionLength.value = data.captionLength || "balanced";
+    elements.speechModel.value = data.speechModel === "small" ? "small" : "base";
     elements.fontSize.value = data.fontSize || "36";
     elements.fontSizeValue.value = `${elements.fontSize.value} px`;
     elements.fontFamily.value = data.fontFamily || "strong";
@@ -9259,7 +9369,35 @@ elements.clearScriptButton.addEventListener("click", () => {
 });
 elements.captionLength.addEventListener("change", saveLocalProject);
 elements.generateButton.addEventListener("click", synchronizeScript);
-elements.autoCaptionButton.addEventListener("click", generateAutomaticCaptions);
+elements.autoCaptionButton.addEventListener("click", () => generateAutomaticCaptions());
+elements.syncVoice.addEventListener("click", () => generateAutomaticCaptions(true));
+elements.speechModel.addEventListener("change", () => {
+  updateModelNote();
+  saveLocalProject();
+});
+elements.voiceRules.addEventListener("input", () => {
+  const rules = SpeechCaptions.rules(elements.voiceRules.value);
+  if (!rules) {
+    elements.ruleStatus.textContent = "Use erro => correção em cada linha. A última lista válida continua ativa.";
+    return;
+  }
+  correctionRules = rules;
+  try {
+    localStorage.setItem("flui-voice-rules", elements.voiceRules.value);
+    elements.ruleStatus.textContent = "Alterações salvas para as próximas transcrições.";
+  } catch {
+    elements.ruleStatus.textContent = "Alterações ativas apenas nesta sessão.";
+  }
+});
+elements.learnVoice.addEventListener("click", learnVoiceExample);
+elements.acceptVoice.addEventListener("click", () => {
+  const cue = state.cues[state.activeCue];
+  const suggestion = voiceSuggestions.get(cue);
+  if (!suggestion) return;
+  elements.activeCueText.value = suggestion;
+  elements.activeCueText.dispatchEvent(new Event("input"));
+});
+
 elements.addCueButton.addEventListener("click", addCue);
 elements.syncNextButton.addEventListener("click", syncNextCueToPlayhead);
 elements.extendPreviousButton.addEventListener("click", extendPreviousCueToPlayhead);
@@ -9638,10 +9776,18 @@ elements.extractAudioButton.addEventListener("click", extractSelectedVideoAudio)
 elements.duplicateMediaClipButton.addEventListener("click", duplicateSelectedMediaClip);
 elements.deleteMediaClipButton.addEventListener("click", deleteSelectedMediaClip);
 
+function editCueText(cue, text) {
+  if (wordCount(cue.text) !== wordCount(text)) delete cue.wordStarts;
+  cue.text = text;
+  voiceSuggestions.delete(cue);
+  elements.cueList.children[state.activeCue]?.classList.remove("voice-match");
+  refreshVoiceReview(cue);
+}
+
 elements.activeCueText.addEventListener("input", () => {
   const cue = state.cues[state.activeCue];
   if (!cue) return;
-  cue.text = elements.activeCueText.value;
+  editCueText(cue, elements.activeCueText.value);
   if (elements.captionLiveText && document.activeElement !== elements.captionLiveText) elements.captionLiveText.value = cue.text;
   if (elements.captionLiveCount) elements.captionLiveCount.value = `${cue.text.length} / 120`;
   const block = elements.cueList.children[state.activeCue];
@@ -9652,7 +9798,7 @@ elements.activeCueText.addEventListener("input", () => {
 elements.captionLiveText?.addEventListener("input", () => {
   const cue = state.cues[state.activeCue];
   if (!cue) return;
-  cue.text = elements.captionLiveText.value;
+  editCueText(cue, elements.captionLiveText.value);
   elements.captionLiveCount.value = `${cue.text.length} / 120`;
   elements.activeCueText.value = cue.text;
   const block = elements.cueList.children[state.activeCue];
@@ -9976,6 +10122,7 @@ document.addEventListener("touchend", (event) => {
 }, { passive: false });
 
 restoreLocalProject();
+loadVoiceSettings();
 applyCaptionPositionStyles();
 elements.captionOverlay.style.fontFamily = captionFontFamily();
 applyCaptionColors();
@@ -9994,7 +10141,7 @@ if ("serviceWorker" in navigator) {
   });
   window.addEventListener("load", () => {
     navigator.serviceWorker
-      .register("service-worker.js?v=109", { updateViaCache: "none" })
+      .register("service-worker.js?v=110", { updateViaCache: "none" })
       .then((registration) => registration.update())
       .catch(() => {});
   });

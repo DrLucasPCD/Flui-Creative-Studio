@@ -20,7 +20,7 @@
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=53" />
     <link rel="icon" type="image/svg+xml" href="icons/waveform-icon.svg?v=53" />
     <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32-v53.png" />
-    <link rel="stylesheet" href="styles.css?v=109" />
+    <link rel="stylesheet" href="styles.css?v=110" />
   </head>
   <body>
     <header class="topbar">
@@ -99,6 +99,37 @@
           <span class="count" id="scriptCount">0 palavras</span>
         </div>
 
+        <div class="control-group">
+          <label for="captionLength">Tamanho dos trechos</label>
+          <select id="captionLength" class="select">
+            <option value="short">Curto</option>
+            <option value="balanced" selected>Equilibrado</option>
+            <option value="long">Longo</option>
+          </select>
+        </div>
+
+        <section class="voice-settings" aria-label="Legendas sem roteiro">
+          <label for="speechModel">Reconhecimento em português</label>
+          <select class="select" id="speechModel">
+            <option value="base">Whisper Base · mais leve</option>
+            <option value="small">Whisper Small · modelo maior</option>
+          </select>
+          <button class="button button-generate" id="autoCaptionButton" type="button" disabled>
+            <span id="autoCaptionLabel" aria-live="polite">Legendar sem roteiro</span>
+          </button>
+          <p id="modelNote">Download inicial de cerca de 80 MB.</p>
+          <details>
+            <summary>Minha voz <span id="exampleCount"></span></summary>
+            <p>Em Revisão, salve uma frase corrigida. Se o som se repetir em outra legenda, você poderá aceitar a sugestão.</p>
+            <div id="voiceExamples"></div>
+            <label for="voiceRules">Correções automáticas</label>
+            <p id="rulesHelp">Uma por linha. Use o formato erro =&gt; correção.</p>
+            <textarea id="voiceRules" rows="3" maxlength="4000" aria-describedby="rulesHelp" placeholder="saranpo => sarampo"></textarea>
+            <span id="ruleStatus" role="status"></span>
+          </details>
+        </section>
+        <div class="divider"></div>
+        <label class="script-optional" for="scriptInput">Roteiro opcional</label>
         <textarea
           id="scriptInput"
           spellcheck="true"
@@ -111,26 +142,10 @@
           <button class="text-button danger-text" id="clearScriptButton" type="button">Limpar</button>
         </div>
 
-        <div class="divider"></div>
-
-        <div class="control-group">
-          <label for="captionLength">Tamanho dos trechos</label>
-          <select id="captionLength" class="select">
-            <option value="short">Curto</option>
-            <option value="balanced" selected>Equilibrado</option>
-            <option value="long">Longo</option>
-          </select>
-        </div>
-
-        <button class="button button-generate" id="generateButton" type="button" disabled>
-          <span aria-hidden="true">✦</span>
-          Sincronizar roteiro
+        <button class="button button-secondary auto-caption-button" id="syncVoice" type="button" disabled>
+          Sincronizar pelas pausas
         </button>
-
-        <button class="button button-secondary auto-caption-button" id="autoCaptionButton" type="button" disabled>
-          <span aria-hidden="true">◉</span>
-          <span id="autoCaptionLabel">Gerar legenda automática</span>
-        </button>
+        <button class="text-button" id="generateButton" type="button" disabled>Distribuir pela duração</button>
 
         <p class="privacy-note">
           <span aria-hidden="true">●</span>
@@ -570,6 +585,11 @@
               <label>Fim<input id="activeCueEnd" type="number" min="0" step="0.1" /></label>
               <button id="deleteActiveCueButton" type="button"><span aria-hidden="true">×</span>Excluir</button>
             </div>
+            <section class="voice-settings" id="voiceReview" hidden>
+              <button class="button button-secondary" id="acceptVoice" type="button" hidden></button>
+              <button class="text-button" id="learnVoice" type="button">Salvar exemplo de voz</button>
+              <p>Confira o texto e os tempos. O navegador guarda a frase e as características do som deste trecho de 0,3 a 8 s. Remova exemplos em Roteiro → Minha voz.</p>
+            </section>
           </div>
         </section>
       </section>
@@ -679,6 +699,8 @@
     <canvas id="renderCanvas" hidden aria-hidden="true"></canvas>
     <canvas id="lutRenderCanvas" hidden aria-hidden="true"></canvas>
 
-    <script src="app.js?v=109"></script>
+    <script src="speech-captions.js?v=110"></script>
+    <script src="voice-memory.js?v=110"></script>
+    <script src="app.js?v=110"></script>
   </body>
 </html>

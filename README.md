@@ -39,6 +39,18 @@ Editor de vídeo multifaixa com legendas sincronizadas, pensado para criação r
 
 As famílias tipográficas incluem opções clássicas, modernas, editoriais, condensadas, monoespaçadas e fontes com personalidade, usando fontes instaladas no sistema quando disponíveis.
 
+### Legendar sem roteiro
+
+1. Abra o vídeo e entre em **Roteiro → Legendar sem roteiro**. O campo de texto pode ficar vazio. O Whisper Base é a opção inicial mais leve. O Whisper Small consome mais memória e pode demorar mais. Na primeira utilização, cada modelo requer seu próprio download, de aproximadamente 80 MB ou 270 MB.
+2. Em **Legenda → Palavra ativa**, confira o destaque sincronizado. O editor usa tempos por palavra quando disponíveis e estima os intervalos ausentes a partir das pausas e do tamanho das palavras. Música, ruído e falas sobrepostas podem prejudicar a estimativa.
+3. Clique em um trecho da timeline para abrir **Revisão**. Acerte o texto e os limites de uma fala curta antes de selecionar **Salvar exemplo de voz**. A memória experimental compara o som da legenda inteira com exemplos salvos neste navegador. Use frases que você costuma repetir, de 0,3 a 8 segundos de áudio original.
+4. Em novas transcrições, os trechos com sugestão ganham uma marca amarela. Confira a frase em **Revisão** e clique em **Usar sugestão** para aceitá-la. A memória depende da semelhança e dos limites da gravação. Ela não identifica quem fala nem treina o Whisper para reconhecer palavras inéditas.
+5. Em **Roteiro → Minha voz**, remova exemplos ou cadastre trocas de palavras ou expressões inteiras, uma por linha, como `saranpo => sarampo`. Essas regras são aplicadas automaticamente nas próximas transcrições de vídeo e de narração. Confira nomes, termos técnicos e números antes de exportar.
+
+Com um texto pronto, **Sincronizar pelas pausas** estima os tempos usando a intensidade do áudio e o comprimento das palavras. **Distribuir pela duração** mantém a sincronização simples. Nenhum desses dois comandos exige o modelo.
+
+Os testes locais podem ser executados com `node --test tests/speech.test.cjs`.
+
 ### Grade e composição
 
 - Oferece grade livre ou presets para 2, 3 e 4 vídeos simultâneos.
@@ -90,7 +102,8 @@ Se o navegador não oferecer os recursos necessários, o editor usa um caminho d
 - Vídeos, imagens, áudios e LUTs ficam no dispositivo e não são enviados para um servidor.
 - Os ajustes do projeto são salvos localmente.
 - Por segurança do navegador, arquivos locais precisam ser selecionados novamente após recarregar a página.
-- A legenda automática baixa o modelo localmente apenas na primeira utilização; esse recurso é opcional e não altera o sistema de roteiro.
+- O navegador pode guardar os modelos baixados em cache. A transcrição roda localmente.
+- Ao salvar um exemplo, a memória guarda o texto e características acústicas do trecho no armazenamento local do navegador, até 40 exemplos. Não guarda a gravação na memória de exemplos. As regras e os exemplos ficam disponíveis para outros projetos na mesma origem e ficam fora do JSON exportado. Limpar os dados do site remove essa memória.
 
 ## PWA e iPhone
 
@@ -117,6 +130,7 @@ O arquivo `netlify.toml` publica a raiz do projeto sem etapa de compilação. O 
 - `index.html`: estrutura do editor e controles.
 - `styles.css`: layout desktop, responsividade e interface do iPhone.
 - `app.js`: estado do projeto, timeline, prévia, legendas, filtros, áudio e exportação.
+- `speech-captions.js` e `voice-memory.js` tratam os tempos, as correções e a comparação acústica local.
 - `filters/`: catálogo e arquivos de filtros/LUT.
 - `assets/`: comerciais vertical e horizontal usados opcionalmente na exportação.
 - `vendor/`: dependências locais, incluindo Mediabunny para exportação.

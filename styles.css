@@ -6659,3 +6659,23 @@ body { padding: 10px; }
     font-size: 10px;
   }
 }
+
+.editor-tools .script-tools > * { flex-shrink: 0; min-width: 0; }
+.editor-tools .script-tools .control-group label,
+.script-optional, .voice-settings label { color: #d8e5e3; font-size: 12px; font-weight: 600; }
+.voice-settings { display: grid; gap: 7px; margin-top: 12px; font-size: 12px; min-width: 0; }
+.voice-settings > * { min-width: 0; }
+.voice-settings p { margin: 0; color: #a4b6b5; font-size: 11px; line-height: 1.45; }
+.voice-settings .button { margin: 0; white-space: normal; height: auto; padding: 10px; overflow-wrap: anywhere; }
+.voice-settings summary { cursor: pointer; color: #64dec8; font-weight: 600; padding: 7px 0; }
+.voice-settings details > * + * { display: block; margin-top: 6px; }
+.voice-settings textarea { width: 100%; background: #080d0f; color: #eef4f2; border: 1px solid #35464a; border-radius: 6px; padding: 8px; resize: vertical; }
+#voiceExamples > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; overflow-wrap: anywhere; }
+#voiceExamples button { flex-shrink: 0; }
+#ruleStatus { color: #b9ccc9; font-size: 11px; }
+.script-optional { margin-bottom: 6px; }
+#generateButton { margin-top: 8px; }
+.editor-tools .review-tools .cue-inspector { grid-template-columns: 1fr 1fr auto; }
+.editor-tools .review-tools .cue-inspector-text { grid-column: 1 / -1; }
+.editor-tools .review-tools .cue-inspector textarea { height: 62px; }
+.cue-track-block.voice-match { box-shadow: inset 0 -3px #ffc564; }

@@ -1,9 +1,11 @@
-const CACHE_NAME = "flui-creative-studio-v109";
+const CACHE_NAME = "flui-creative-studio-v110";
 const APP_SHELL = [
   "/",
   "/index.html",
-  "/styles.css?v=109",
-  "/app.js?v=109",
+  "/styles.css?v=110",
+  "/speech-captions.js?v=110",
+  "/voice-memory.js?v=110",
+  "/app.js?v=110",
   "/vendor/mediabunny-1.48.1.min.mjs",
   "/manifest.webmanifest",
   "/filters/catalog.json",
