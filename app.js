@@ -41,7 +41,20 @@ const elements = {
   captionLength: document.querySelector("#captionLength"),
   generateButton: document.querySelector("#generateButton"),
   autoCaptionButton: document.querySelector("#autoCaptionButton"),
+  importSubtitles: document.querySelector("#importSubtitles"),
+  subtitleFile: document.querySelector("#subtitleFile"),
   speechModel: document.querySelector("#speechModel"),
+  personalVoiceOption: document.querySelector("#personalVoiceOption"),
+  portableVoiceOption: document.querySelector("#portableVoiceOption"),
+  loadVoiceFile: document.querySelector("#loadVoiceFile"),
+  clearVoiceFile: document.querySelector("#clearVoiceFile"),
+  voiceFile: document.querySelector("#voiceFile"),
+  exportVoiceFile: document.querySelector("#exportVoiceFile"),
+  voiceTraining: document.querySelector("#voiceTraining"),
+  voiceTrainingStatus: document.querySelector("#voiceTrainingStatus"),
+  trainPersonalVoice: document.querySelector("#trainPersonalVoice"),
+  voiceTrainingSamples: document.querySelector("#voiceTrainingSamples"),
+  saveVoiceTraining: document.querySelector("#saveVoiceTraining"),
   voiceReview: document.querySelector("#voiceReview"),
   acceptVoice: document.querySelector("#acceptVoice"),
   learnVoice: document.querySelector("#learnVoice"),
@@ -355,6 +368,7 @@ const COMMERCIAL_EXPORTS = Object.freeze({
 let autoCaptionTranscriberPromise = null;
 const TRANSFORMERS_MODULE_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/transformers.min.js";
 let loadedSpeechModel = "";
+let portableVoice = null;
 const SPEECH_MODELS = {
   base: "onnx-community/whisper-base_timestamped",
   small: "onnx-community/whisper-small_timestamped",
@@ -1512,7 +1526,10 @@ function setStatus(message, ready = false) {
 function updateAutoCaptionAvailability() {
   const busy = state.autoCaptionBusy || state.narrationCaptionBusy;
   elements.speechModel.disabled = busy;
+  elements.loadVoiceFile.disabled = busy;
+  elements.clearVoiceFile.disabled = busy;
   elements.autoCaptionButton.disabled = busy || !state.videoFile;
+  elements.importSubtitles.disabled = busy || !state.videoFile;
   elements.generateButton.disabled = busy || !elements.video.src || !wordCount(elements.scriptInput.value);
   elements.syncVoice.disabled = elements.generateButton.disabled;
   elements.autoCaptionButton.setAttribute("aria-busy", String(state.autoCaptionBusy));
@@ -1754,7 +1771,9 @@ async function decodeVideoAudio(file) {
 }
 
 async function getAutoCaptionTranscriber() {
-  const model = SPEECH_MODELS[elements.speechModel.value] || SPEECH_MODELS.base;
+  const model = elements.speechModel.value === "portable"
+    ? SPEECH_MODELS.small
+    : SPEECH_MODELS[elements.speechModel.value] || SPEECH_MODELS.base;
   if (autoCaptionTranscriberPromise && loadedSpeechModel !== model) {
     const old = await autoCaptionTranscriberPromise;
     autoCaptionTranscriberPromise = null;
@@ -1850,6 +1869,14 @@ function loadVoiceSettings() {
 }
 
 function updateModelNote() {
+  if (elements.speechModel.value === "portable") {
+    elements.modelNote.textContent = "Voz importada nesta aba. Requer Whisper Small (cerca de 270 MB). Experimental, revise cada frase.";
+    return;
+  }
+  if (elements.speechModel.value === "personal") {
+    elements.modelNote.textContent = "Modelo experimental no Mac. Confira cada frase antes de exportar.";
+    return;
+  }
   elements.modelNote.textContent =
     elements.speechModel.value === "small"
       ? "Download inicial de cerca de 270 MB. Requer mais memória e tempo."
@@ -1892,8 +1919,113 @@ async function learnVoiceExample() {
   }
 }
 
+async function initializePersonalVoice() {
+  const connected = await PersonalVoice.initialize(renderPersonalVoice, (message) => {
+    elements.voiceTrainingStatus.textContent = message;
+  });
+  if (!connected && elements.speechModel.value === "personal") {
+    elements.speechModel.value = "base";
+    updateModelNote();
+  }
+}
+
+function renderPersonalVoice(data) {
+  elements.voiceTraining.hidden = false;
+  elements.saveVoiceTraining.hidden = false;
+  elements.saveVoiceTraining.disabled = Boolean(data.progress);
+  elements.trainPersonalVoice.disabled = !data.can_train || Boolean(data.progress);
+  elements.personalVoiceOption.hidden = !data.ready;
+  elements.personalVoiceOption.disabled = !data.ready;
+  elements.exportVoiceFile.hidden = !data.ready;
+  elements.exportVoiceFile.disabled = Boolean(data.progress);
+  if (!data.ready && elements.speechModel.value === "personal") {
+    elements.speechModel.value = "base";
+    updateModelNote();
+  }
+  const plural = (number, one, many) => number + " " + (number === 1 ? one : many);
+  const clips = plural(data.samples.length, "trecho", "trechos") + " · " +
+    plural(data.recordings, "gravação", "gravações");
+  const report = data.report;
+  const comparison = report?.comparison;
+  const metric = comparison
+    ? `Último teste com ${comparison.test_samples} trechos e ${comparison.words} palavras. ` +
+      `O modelo atual teve ${comparison.active_errors} erros e o novo, ${comparison.candidate_errors}. ` +
+      "O editor manteve o modelo atual. A contagem inclui palavras acrescentadas, omitidas e trocadas. " +
+      (comparison.active_errors >= comparison.words ? "Precisão baixa. Revise todas as frases." : "")
+    : report?.words
+    ? (report.same_recording ? "Teste preliminar na mesma gravação. " : "Teste com gravação separada. ") +
+      `Em ${plural(report.words, "palavra", "palavras")}, ` +
+      `o original teve ${plural(report.base_errors, "erro", "erros")}. ` +
+      `O ajustado teve ${plural(report.adapted_errors, "erro", "erros")}. ` +
+      "A contagem inclui palavras acrescentadas, omitidas e trocadas. " +
+      (report.adapted_errors >= report.words ? "Precisão baixa. Revise todas as frases. " : "") +
+      (data.ready ? "Modelo da minha voz disponível para teste." : "O modelo original continua disponível.")
+    : "";
+  elements.voiceTrainingStatus.textContent = data.progress || data.error || [clips, metric].filter(Boolean).join(". ");
+  elements.voiceTrainingSamples.replaceChildren();
+  data.samples.forEach(({id, text, seconds}) => {
+    const row = document.createElement("div");
+    const label = document.createElement("span");
+    label.textContent = text + " · " + seconds.toFixed(1) + " s";
+    const remove = document.createElement("button");
+    remove.className = "text-button danger-text";
+    remove.type = "button";
+    remove.textContent = "Remover";
+    remove.disabled = Boolean(data.progress);
+    remove.setAttribute("aria-label", "Remover do treinamento: " + text);
+    remove.addEventListener("click", async () => {
+      remove.disabled = true;
+      try {
+        await PersonalVoice.remove(id);
+        row.remove();
+      } catch (error) {
+        showToast(error.message);
+        remove.disabled = false;
+      }
+    });
+    row.append(label, remove);
+    elements.voiceTrainingSamples.append(row);
+  });
+}
+
+async function savePersonalVoiceSample() {
+  const cue = state.cues[state.activeCue];
+  if (!cue?.text.trim()) return showToast("Revise o texto da fala primeiro.");
+  const clip = cue.narrationClipId
+    ? state.audioClips.find((item) => item.id === cue.narrationClipId)
+    : state.sequenceClips.find((item) =>
+        visibleSequenceSegments(item).some((span) => cue.start >= span.start && cue.end <= span.end + 0.0001),
+      );
+  if (!clip?.file || cue.start < clip.start || cue.end > clipEffectiveEnd(clip) + 0.0001) {
+    return showToast("Selecione uma fala dentro de um único clipe.");
+  }
+  const rawDuration = (cue.end - cue.start) * clipPlaybackRate(clip);
+  const sourceDuration = clipMediaTimeAtTimeline(clip, cue.end - 0.00001) - clipMediaTimeAtTimeline(clip, cue.start);
+  if (Math.abs(sourceDuration - rawDuration) > 0.01) return showToast("Selecione uma fala sem cortes internos.");
+  if (rawDuration < 0.5 || rawDuration > 20) return showToast("Escolha uma fala de 0,5 a 20 segundos.");
+  const sample = {...cue};
+  elements.saveVoiceTraining.disabled = true;
+  try {
+    const audio = await decodeVideoAudio(clip.file);
+    await PersonalVoice.save(clip.file, sample.text.trim(), cueAudio(audio, clip, sample),
+      clipMediaTimeAtTimeline(clip, sample.start));
+    showToast("Trecho de áudio e texto adicionados ao treinamento local.");
+  } catch (error) {
+    showToast(error.message || "Não foi possível salvar o trecho.");
+  } finally {
+    elements.saveVoiceTraining.disabled = false;
+  }
+}
+
 async function recognizeSpeech(audio, spans) {
   if (!spans.length) return [];
+  if (elements.speechModel.value === "personal") {
+    if (state.narrationCaptionBusy) setStatus("Reconhecendo narração com seu modelo...");
+    else setAutoCaptionProgress("Reconhecendo fala com seu modelo...");
+    return SpeechCaptions.timedWords(await PersonalVoice.transcribe(audio), spans);
+  }
+  const adapter = elements.speechModel.value === "portable" ? portableVoice : null;
+  if (elements.speechModel.value === "portable" && !adapter) throw new Error("Abra seu arquivo .fluivoz novamente.");
   const transcriber = await getAutoCaptionTranscriber();
   if (state.narrationCaptionBusy) setStatus("Transcrevendo narração...");
   else setAutoCaptionProgress("Reconhecendo fala...");
@@ -1906,13 +2038,14 @@ async function recognizeSpeech(audio, spans) {
     do_sample: false,
     no_repeat_ngram_size: 3,
   };
-  let result;
-  try {
-    result = await transcriber(audio, { ...options, return_timestamps: "word" });
-  } catch (error) {
-    console.warn("Usando tempos por frase", error);
-    result = await transcriber(audio, { ...options, return_timestamps: true });
-  }
+  const result = await VoiceAdapter.run(transcriber, adapter, async () => {
+    try {
+      return await transcriber(audio, { ...options, return_timestamps: "word" });
+    } catch (error) {
+      console.warn("Usando tempos por frase", error);
+      return transcriber(audio, { ...options, return_timestamps: true });
+    }
+  });
   return SpeechCaptions.timedWords(result, spans);
 }
 
@@ -2000,7 +2133,7 @@ async function generateAutomaticCaptions(useScript = false) {
     updateCaption();
     saveLocalProject();
     const count = state.cues.filter((cue) => voiceSuggestions.has(cue)).length;
-    setStatus(state.cues.length + " legendas", true);
+    setStatus(state.cues.length === 1 ? "1 legenda" : state.cues.length + " legendas", true);
     showToast(
       count
         ? "Sugestões de voz em amarelo na timeline. Abra em Revisão."
@@ -2018,7 +2151,9 @@ async function generateAutomaticCaptions(useScript = false) {
         ? "Não foi possível identificar fala neste vídeo."
         : useScript
           ? "Não foi possível analisar o áudio."
-          : "Falha ao transcrever. Confira a conexão ou tente o modelo Base.",
+          : elements.speechModel.value === "personal"
+            ? (error?.message || "Falha ao transcrever com seu modelo.")
+            : "Falha ao transcrever. Confira a conexão ou tente o modelo Base.",
     );
     setStatus("Legenda automática indisponível");
   } finally {
@@ -7281,12 +7416,12 @@ function drawBaseFadeOverlay(context, width, height, time) {
   context.restore();
 }
 
-function downloadFile(content, extension, mimeType) {
+function downloadFile(content, extension, mimeType, name = state.videoName) {
   const blob = content instanceof Blob ? content : new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `${state.videoName}.${extension}`;
+  link.download = `${name}.${extension}`;
   document.body.append(link);
   link.click();
   link.remove();
@@ -8978,7 +9113,7 @@ function restoreLocalProject() {
     const migrateToEditorial = Number(data.captionDesignVersion) < EDITORIAL_DESIGN_VERSION;
     elements.scriptInput.value = data.script || "";
     elements.captionLength.value = data.captionLength || "balanced";
-    elements.speechModel.value = data.speechModel === "small" ? "small" : "base";
+    elements.speechModel.value = ["small", "personal"].includes(data.speechModel) ? data.speechModel : "base";
     elements.fontSize.value = data.fontSize || "36";
     elements.fontSizeValue.value = `${elements.fontSize.value} px`;
     elements.fontFamily.value = data.fontFamily || "strong";
@@ -9370,6 +9505,28 @@ elements.clearScriptButton.addEventListener("click", () => {
 elements.captionLength.addEventListener("change", saveLocalProject);
 elements.generateButton.addEventListener("click", synchronizeScript);
 elements.autoCaptionButton.addEventListener("click", () => generateAutomaticCaptions());
+elements.importSubtitles.addEventListener("click", () => elements.subtitleFile.click());
+elements.subtitleFile.addEventListener("change", async () => {
+  const [file] = elements.subtitleFile.files;
+  elements.subtitleFile.value = "";
+  const video = state.videoFile;
+  if (!file || !video) return;
+  try {
+    const source = await file.text();
+    if (video !== state.videoFile || elements.importSubtitles.disabled) return;
+    const cues = SpeechCaptions.readSubtitles(source, projectDuration());
+    if (state.cues.length && !window.confirm("Substituir as legendas atuais e suas composições?")) return;
+    state.cues = cues.map((cue) => ({ ...cue, id: crypto.randomUUID() }));
+    state.captionCompositions = [];
+    state.activeCue = 0;
+    renderCues();
+    updateCaption();
+    saveLocalProject();
+    setStatus(cues.length === 1 ? "1 legenda importada" : cues.length + " legendas importadas", true);
+  } catch (error) {
+    showToast(error.message || "Não foi possível abrir as legendas.");
+  }
+});
 elements.syncVoice.addEventListener("click", () => generateAutomaticCaptions(true));
 elements.speechModel.addEventListener("change", () => {
   updateModelNote();
@@ -9387,6 +9544,53 @@ elements.voiceRules.addEventListener("input", () => {
     elements.ruleStatus.textContent = "Alterações salvas para as próximas transcrições.";
   } catch {
     elements.ruleStatus.textContent = "Alterações ativas apenas nesta sessão.";
+  }
+});
+elements.exportVoiceFile.addEventListener("click", async () => {
+  try {
+    const blob = await PersonalVoice.exportModel();
+    downloadFile(blob, "fluivoz", blob.type, "Minha-voz");
+    showToast("Guarde o arquivo de voz em local privado.");
+  } catch (error) {
+    showToast(error.message);
+  }
+});
+elements.loadVoiceFile.addEventListener("click", () => elements.voiceFile.click());
+elements.voiceFile.addEventListener("change", async () => {
+  const [file] = elements.voiceFile.files;
+  elements.voiceFile.value = "";
+  if (!file) return;
+  try {
+    const weights = await VoiceAdapter.read(file);
+    if (elements.loadVoiceFile.disabled) return showToast("Aguarde o fim da transcrição e tente de novo.");
+    portableVoice = weights;
+    elements.portableVoiceOption.hidden = elements.portableVoiceOption.disabled = false;
+    elements.clearVoiceFile.hidden = false;
+    elements.speechModel.value = "portable";
+    updateModelNote();
+    showToast("Modelo experimental aberto nesta aba.");
+  } catch (error) {
+    showToast(error.message);
+  }
+});
+elements.clearVoiceFile.addEventListener("click", () => {
+  portableVoice = null;
+  elements.portableVoiceOption.hidden = elements.portableVoiceOption.disabled = true;
+  elements.clearVoiceFile.hidden = true;
+  if (elements.speechModel.value === "portable") elements.speechModel.value = "base";
+  updateModelNote();
+  saveLocalProject();
+  showToast("Modelo removido desta aba.");
+});
+elements.saveVoiceTraining.addEventListener("click", savePersonalVoiceSample);
+elements.trainPersonalVoice.addEventListener("click", async () => {
+  elements.trainPersonalVoice.disabled = true;
+  try {
+    await PersonalVoice.train();
+    elements.voiceTrainingStatus.textContent = "Iniciando o treinamento local…";
+  } catch (error) {
+    showToast(error.message);
+    elements.trainPersonalVoice.disabled = false;
   }
 });
 elements.learnVoice.addEventListener("click", learnVoiceExample);
@@ -10123,6 +10327,7 @@ document.addEventListener("touchend", (event) => {
 
 restoreLocalProject();
 loadVoiceSettings();
+initializePersonalVoice();
 applyCaptionPositionStyles();
 elements.captionOverlay.style.fontFamily = captionFontFamily();
 applyCaptionColors();
@@ -10141,7 +10346,7 @@ if ("serviceWorker" in navigator) {
   });
   window.addEventListener("load", () => {
     navigator.serviceWorker
-      .register("service-worker.js?v=110", { updateViaCache: "none" })
+      .register("service-worker.js?v=113", { updateViaCache: "none" })
       .then((registration) => registration.update())
       .catch(() => {});
   });

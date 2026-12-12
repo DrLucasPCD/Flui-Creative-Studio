@@ -1,11 +1,13 @@
-const CACHE_NAME = "flui-creative-studio-v110";
+const CACHE_NAME = "flui-creative-studio-v113";
 const APP_SHELL = [
   "/",
   "/index.html",
-  "/styles.css?v=110",
-  "/speech-captions.js?v=110",
-  "/voice-memory.js?v=110",
-  "/app.js?v=110",
+  "/styles.css?v=113",
+  "/speech-captions.js?v=113",
+  "/voice-memory.js?v=113",
+  "/voice-adapter.js?v=113",
+  "/voice-training.js?v=113",
+  "/app.js?v=113",
   "/vendor/mediabunny-1.48.1.min.mjs",
   "/manifest.webmanifest",
   "/filters/catalog.json",
@@ -35,6 +37,8 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET" || !event.request.url.startsWith(self.location.origin)) return;
+
+  if (new URL(event.request.url).pathname.startsWith("/voice/")) return;
 
   if (event.request.mode === "navigate") {
     event.respondWith(

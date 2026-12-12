@@ -110,3 +110,44 @@ test("junta sufixos e pontuação soltos sem cortar o artigo antes de uma palavr
   const cues = speech.groupWords(speech.distribute("Essa frase apresenta a neurociência", [span(0, 2)]), "short");
   assert.equal(cues.at(-1).text, "a neurociência");
 });
+
+test("importa tempos de SRT e VTT com milissegundos e texto em várias linhas", () => {
+  const srt = "\ufeff1\r\n00:00:01,250 --> 00:00:02,300\r\nOi,\r\ntudo bem?";
+  const vtt = "WEBVTT\n\n01\n00:01.250 --> 00:02.300 align:start\n<i>Oi, tudo bem?</i>";
+  for (const source of [srt, vtt]) {
+    assert.deepEqual(speech.readSubtitles(source, 3), [{start: 1.25, end: 2.3, text: "Oi, tudo bem?"}]);
+  }
+  assert.throws(() => speech.readSubtitles(srt, 1), /duração/);
+  assert.throws(() => speech.readSubtitles(vtt + "\n\n00:02.200 --> 00:03.000\nMais", 3), /sobreposição/);
+  assert.throws(() => speech.readSubtitles("Inválido", 3));
+});
+
+const adapter = require("../voice-adapter.js");
+
+test("aplica as matrizes somente durante a geração e restaura o Whisper em caso de erro", async () => {
+  const size = 64 * 768;
+  const input = new Uint8Array(8 + size * 8 + 32);
+  input.set(new TextEncoder().encode("FLUIV002"));
+  const weights = new Float32Array(input.buffer, 8, size * 2);
+  weights[0] = 1;
+  weights[size] = 2;
+  input.set(require("node:crypto").createHash("sha256").update(input.subarray(0, -32)).digest(), input.length - 32);
+  const valid = await adapter.read(new Blob([input]));
+  input[24] ^= 1;
+  await assert.rejects(adapter.read(new Blob([input])), /corrompido/);
+  await assert.rejects(adapter.read(new Blob(["x"])), /compatível/);
+  const method = "_prepare_encoder_decoder_kwargs_for_generation";
+  const original = async () => {
+    const data = new Float32Array(768);
+    data[0] = 1;
+    return {encoder_outputs: {data, dims: [1, 1, 768]}};
+  };
+  const model = {config: {d_model: 768}, [method]: original};
+  const predict = async () => (await model[method]()).encoder_outputs.data[0];
+  assert.ok(Math.abs(await adapter.run({model}, valid, predict) - 1.42067237) < 0.000001);
+  assert.equal(model[method], original);
+  assert.equal(await adapter.run({model}, null, predict), 1);
+  await assert.rejects(adapter.run({model}, valid, async () => {throw Error("teste");}), /teste/);
+  assert.equal(model[method], original);
+  await assert.rejects(adapter.run({model}, valid, async () => []), /aplicar/);
+});

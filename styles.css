@@ -6679,3 +6679,12 @@ body { padding: 10px; }
 .editor-tools .review-tools .cue-inspector-text { grid-column: 1 / -1; }
 .editor-tools .review-tools .cue-inspector textarea { height: 62px; }
 .cue-track-block.voice-match { box-shadow: inset 0 -3px #ffc564; }
+#voiceTrainingSamples > div {
+  display: flex;
+  gap: 8px;
+  align-items: start;
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+  padding: 5px 0;
+}
+#voiceTrainingSamples button { flex-shrink: 0; }

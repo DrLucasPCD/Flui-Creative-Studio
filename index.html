@@ -20,7 +20,7 @@
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=53" />
     <link rel="icon" type="image/svg+xml" href="icons/waveform-icon.svg?v=53" />
     <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32-v53.png" />
-    <link rel="stylesheet" href="styles.css?v=110" />
+    <link rel="stylesheet" href="styles.css?v=113" />
   </head>
   <body>
     <header class="topbar">
@@ -113,19 +113,35 @@
           <select class="select" id="speechModel">
             <option value="base">Whisper Base · mais leve</option>
             <option value="small">Whisper Small · modelo maior</option>
+            <option value="personal" id="personalVoiceOption" hidden disabled>Modelo da minha voz · experimental</option>
+            <option value="portable" id="portableVoiceOption" hidden disabled>Voz importada · experimental</option>
           </select>
           <button class="button button-generate" id="autoCaptionButton" type="button" disabled>
             <span id="autoCaptionLabel" aria-live="polite">Legendar sem roteiro</span>
           </button>
           <p id="modelNote">Download inicial de cerca de 80 MB.</p>
+          <button class="text-button" id="importSubtitles" type="button" disabled>Importar SRT ou VTT</button>
+          <input id="subtitleFile" type="file" accept=".srt,.vtt" hidden />
           <details>
             <summary>Minha voz <span id="exampleCount"></span></summary>
+            <p>Use um arquivo .fluivoz exportado no Mac. O ajuste fica na memória desta aba até você fechar ou recarregar. Revise todas as frases.</p>
+            <button type="button" id="loadVoiceFile" class="text-button">Abrir modelo de voz</button>
+            <input type="file" id="voiceFile" hidden />
+            <button type="button" id="clearVoiceFile" class="text-button" hidden>Remover modelo desta aba</button>
             <p>Em Revisão, salve uma frase corrigida. Se o som se repetir em outra legenda, você poderá aceitar a sugestão.</p>
             <div id="voiceExamples"></div>
             <label for="voiceRules">Correções automáticas</label>
             <p id="rulesHelp">Uma por linha. Use o formato erro =&gt; correção.</p>
             <textarea id="voiceRules" rows="3" maxlength="4000" aria-describedby="rulesHelp" placeholder="saranpo => sarampo"></textarea>
             <span id="ruleStatus" role="status"></span>
+          </details>
+          <details id="voiceTraining" hidden>
+            <summary>Treinar com minha voz</summary>
+            <p>Em Revisão, adicione falas com o texto corrigido. Com uma gravação, o teste usa as falas finais. Com duas ou mais, o editor reserva uma gravação inteira.</p>
+            <p id="voiceTrainingStatus" role="status" aria-live="polite"></p>
+            <button class="button button-secondary" id="trainPersonalVoice" type="button" disabled>Treinar modelo</button>
+            <button class="text-button" id="exportVoiceFile" type="button" hidden>Exportar modelo experimental (.fluivoz)</button>
+            <div id="voiceTrainingSamples"></div>
           </details>
         </section>
         <div class="divider"></div>
@@ -588,6 +604,7 @@
             <section class="voice-settings" id="voiceReview" hidden>
               <button class="button button-secondary" id="acceptVoice" type="button" hidden></button>
               <button class="text-button" id="learnVoice" type="button">Salvar exemplo de voz</button>
+              <button class="text-button" id="saveVoiceTraining" type="button" hidden>Adicionar ao treinamento</button>
               <p>Confira o texto e os tempos. O navegador guarda a frase e as características do som deste trecho de 0,3 a 8 s. Remova exemplos em Roteiro → Minha voz.</p>
             </section>
           </div>
@@ -699,8 +716,10 @@
     <canvas id="renderCanvas" hidden aria-hidden="true"></canvas>
     <canvas id="lutRenderCanvas" hidden aria-hidden="true"></canvas>
 
-    <script src="speech-captions.js?v=110"></script>
-    <script src="voice-memory.js?v=110"></script>
-    <script src="app.js?v=110"></script>
+    <script src="speech-captions.js?v=113"></script>
+    <script src="voice-memory.js?v=113"></script>
+    <script src="voice-adapter.js?v=113"></script>
+    <script src="voice-training.js?v=113"></script>
+    <script src="app.js?v=113"></script>
   </body>
 </html>

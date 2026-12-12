@@ -281,6 +281,29 @@ const SpeechCaptions = (() => {
     return mapped;
   }
 
-  return { intervals, distribute, timedWords, rules, correct, groupWords, wordIndex, project };
+  function readSubtitles(source, duration) {
+    const timing = /^((?:\d+:)?[0-5]\d:[0-5]\d[.,]\d{3})\s+-->\s+((?:\d+:)?[0-5]\d:[0-5]\d[.,]\d{3})(?:\s+.*)?$/;
+    const seconds = (time) => time.replace(",", ".").split(":").reduce((sum, part) => sum * 60 + Number(part), 0);
+    const cues = [];
+    for (const block of source.replace(/\r\n?/g, "\n").trim().split(/\n[ \t]*\n+/)) {
+      const lines = block.trim().split("\n");
+      if (/^(WEBVTT|NOTE|STYLE|REGION)(\s|$)/.test(lines[0])) continue;
+      if (!lines[0].includes("-->")) lines.shift();
+      const match = timing.exec(lines.shift()?.trim() || "");
+      const text = lines.join(" ").replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim();
+      if (!match || !text) throw new Error("Confira o texto e os tempos da legenda " + (cues.length + 1) + ".");
+      const start = seconds(match[1]);
+      const end = seconds(match[2]);
+      if (start < (cues.at(-1)?.end ?? 0) || end <= start) {
+        throw new Error("Confira a ordem e a sobreposição dos tempos na legenda " + (cues.length + 1) + ".");
+      }
+      if (start >= duration || end > duration + 0.1) throw new Error("A legenda ultrapassa a duração do projeto.");
+      cues.push({start, end: Math.min(duration, end), text});
+    }
+    if (!cues.length) throw new Error("Nenhuma legenda encontrada.");
+    return cues;
+  }
+
+  return { intervals, distribute, timedWords, rules, correct, groupWords, wordIndex, project, readSubtitles };
 })();
 if (typeof module !== "undefined") module.exports = SpeechCaptions;

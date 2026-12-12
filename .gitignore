@@ -1,3 +1,14 @@
 .DS_Store
 .netlify/
 .venv/
+.venv-voice/
+__pycache__/
+*.fluivoz
+*.safetensors
+*.sqlite3*
+*.pcm
+*.wav
+*.srt
+*.vtt
+*.[mM][oO][vV]
+*.[mM][pP]4

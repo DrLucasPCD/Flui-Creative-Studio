@@ -47,9 +47,42 @@ As famílias tipográficas incluem opções clássicas, modernas, editoriais, co
 4. Em novas transcrições, os trechos com sugestão ganham uma marca amarela. Confira a frase em **Revisão** e clique em **Usar sugestão** para aceitá-la. A memória depende da semelhança e dos limites da gravação. Ela não identifica quem fala nem treina o Whisper para reconhecer palavras inéditas.
 5. Em **Roteiro → Minha voz**, remova exemplos ou cadastre trocas de palavras ou expressões inteiras, uma por linha, como `saranpo => sarampo`. Essas regras são aplicadas automaticamente nas próximas transcrições de vídeo e de narração. Confira nomes, termos técnicos e números antes de exportar.
 
+Use **Importar SRT ou VTT** com o vídeo aberto para carregar legendas nos tempos da linha do tempo atual. Se o vídeo já exibe texto gravado na imagem, prefira a versão sem esse texto para evitar legendas duplicadas.
+
 Com um texto pronto, **Sincronizar pelas pausas** estima os tempos usando a intensidade do áudio e o comprimento das palavras. **Distribuir pela duração** mantém a sincronização simples. Nenhum desses dois comandos exige o modelo.
 
-Os testes locais podem ser executados com `node --test tests/speech.test.cjs`.
+### Ajustar o Whisper à sua voz no Mac
+
+No Mac com Apple Silicon, instale as dependências e inicie o editor local.
+
+```sh
+python3 -m venv .venv-voice
+.venv-voice/bin/python -m pip install -r scripts/voice-requirements.txt
+.venv-voice/bin/python scripts/voice_editor.py
+```
+
+Abra [o editor local](http://127.0.0.1:4321/). Em **Revisão**, corrija a legenda e os limites de uma fala e clique em **Adicionar ao treinamento**. Se já tiver o vídeo e a legenda sincronizada, importe-os com o FFmpeg instalado.
+
+```sh
+.venv-voice/bin/python scripts/voice_editor.py --importar "gravação.mp4" "legenda-revisada.srt"
+```
+
+Em **Roteiro → Treinar com minha voz**, clique em **Treinar modelo**. Com uma gravação, o editor faz um teste preliminar com os 20% finais dos trechos distintos sem sobreposição, arredondados para cima. Com várias gravações, o editor reserva uma inteira para a avaliação e exclui do treino textos repetidos nessa gravação. O painel compara os erros de palavras do Whisper Small original com os do modelo ajustado. Quando há menos erros nos trechos reservados, **Modelo da minha voz** fica disponível em **Reconhecimento em português** para os próximos vídeos sem roteiro. A contagem soma omissões, substituições e inserções, por isso pode superar o número de palavras. Uma redução pode indicar menos repetições mesmo quando o reconhecimento ainda é ruim. Revise cada frase. O resultado no mesmo vídeo é preliminar.
+
+Se já houver um modelo pessoal ativo, o editor compara as duas versões nas mesmas falas reservadas. Só troca o modelo quando o novo tem menos erros que o atual e que o Whisper original.
+
+O treinamento e a transcrição ocorrem no Mac. O conjunto de treino, incluindo os excertos de áudio e textos que você adicionou, fica em `~/Library/Application Support/Flui/Minha voz`. Remover um trecho também descarta o ajuste anterior. Para treinar novamente, use o painel. A primeira execução pode baixar os pesos do Whisper Small (cerca de 480 MB).
+
+### Usar o ajuste no navegador ou no celular
+
+1. No editor local do Mac, em **Roteiro → Treinar com minha voz**, confira os resultados do último teste. Quando houver um modelo pessoal ativo, **Exportar modelo experimental** cria o arquivo `Minha-voz.fluivoz`. Ele contém os parâmetros do ajuste e uma soma de verificação. Guarde esse arquivo pessoal em local privado.
+2. Para usar outro dispositivo, transfira o arquivo de forma privada, por exemplo pelo AirDrop. Abra o site e escolha **Roteiro → Minha voz → Abrir modelo de voz**. A opção **Voz importada** é selecionada ao abrir o arquivo.
+3. Abra o vídeo e clique em **Legendar sem roteiro**. O processamento usa o Whisper Small do navegador. O primeiro uso requer o download do modelo base. Em dispositivos com pouca memória, a transcrição pode falhar. A versão do navegador usa pesos quantizados e pode gerar resultados diferentes dos testes no Mac. Revise a legenda antes de exportar.
+4. Para descarregar o ajuste, clique em **Remover modelo desta aba** ou recarregue a página. O editor não inclui os parâmetros no projeto, no cache da aplicação ou no armazenamento local do navegador. Os arquivos transferidos ficam nos dispositivos até você apagá-los.
+
+O site funciona sem conexão com o servidor do Mac. O treino e a exportação do ajuste exigem o servidor local. A importação não envia o arquivo de voz a um servidor. O arquivo usa o formato FLUIV002 e requer o Whisper Small e a integração com Transformers.js 3.8.1. Ao atualizar a biblioteca, verifique a chamada ao encoder em `voice-adapter.js`.
+
+Para testar, execute `node --test tests/speech.test.cjs` e, no Mac com o ambiente de voz instalado, `PYTHONPATH=scripts .venv-voice/bin/python -m unittest discover -s tests`.
 
 ### Grade e composição
 
